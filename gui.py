@@ -1,0 +1,276 @@
+import sys
+from pathlib import Path
+
+try:
+    from PyQt6 import QtWidgets, QtCore, QtGui
+    PYQT_VERSION = 6
+except Exception:
+    try:
+        from PyQt5 import QtWidgets, QtCore, QtGui
+        PYQT_VERSION = 5
+    except Exception:
+        raise ImportError("需要安装 PyQt6 或 PyQt5 (pip install PyQt6 或 pip install PyQt5)")
+
+from psUtil import psUtil
+
+
+class PasswordManagerUI(QtWidgets.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("psUtil 密码管理")
+        self.resize(700, 150)
+
+        icon = self._load_app_icon()
+        if icon:
+            self.setWindowIcon(icon)
+            QtWidgets.QApplication.setWindowIcon(icon)
+
+        self.ps = psUtil()
+
+        self._init_ui()
+        self._load_servers(show_message=False)
+
+        # 确保状态栏可见
+        try:
+            self.statusBar().show()
+        except Exception:
+            try:
+                self.statusBar().setVisible(True)
+            except Exception:
+                pass
+
+    def _load_app_icon(self):
+        """优先从打包资源读取 app_icon.ico，找不到时回退为内置绘制图标。
+
+        支持路径顺序：
+        - PyInstaller onefile/onedir: _MEIPASS/icons/app_icon.ico
+        - exe 目录及其 icons 子目录
+        - exe 目录下的 _internal 及其 icons 子目录
+        - 源码运行时的同级路径
+        """
+        def candidates():
+            exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+            meipass = Path(getattr(sys, "_MEIPASS", exe_dir))
+            bases = [exe_dir, meipass, exe_dir / "_internal", meipass / "_internal"]
+            for base in bases:
+                yield base / "icons" / "app_icon.ico"
+                yield base / "app_icon.ico"
+
+        # 1) 尝试外部 ico
+        for path in candidates():
+            if path.exists():
+                icon = QtGui.QIcon(str(path))
+                if not icon.isNull():
+                    return icon
+
+        # 2) 回退内置绘制
+        try:
+            icon = QtGui.QIcon()
+            for size, color in [(16, "#2d89ef"), (24, "#1e75d6"), (32, "#0f62bd")]:
+                pix = QtGui.QPixmap(size, size)
+                pix.fill(QtGui.QColor(color))
+                painter = QtGui.QPainter(pix)
+                painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+                pen = QtGui.QPen(QtGui.QColor("white"), max(2, size // 8))
+                painter.setPen(pen)
+                painter.drawLine(size * 0.25, size * 0.25, size * 0.75, size * 0.75)
+                painter.drawLine(size * 0.75, size * 0.25, size * 0.25, size * 0.75)
+                painter.end()
+                icon.addPixmap(pix)
+            return icon if not icon.isNull() else None
+        except Exception:
+            return None
+
+    def _init_ui(self):
+        tabs = QtWidgets.QTabWidget()
+
+        # 生成 Tab
+        gen_widget = QtWidgets.QWidget()
+        gen_layout = QtWidgets.QGridLayout(gen_widget)
+
+        gen_layout.addWidget(QtWidgets.QLabel("服务器名称:"), 0, 0)
+        self.server_input = QtWidgets.QLineEdit()
+        gen_layout.addWidget(self.server_input, 0, 1)
+
+        gen_layout.addWidget(QtWidgets.QLabel("密码长度:"), 1, 0)
+        self.length_spin = QtWidgets.QSpinBox()
+        self.length_spin.setRange(8, 64)
+        self.length_spin.setValue(12)
+        gen_layout.addWidget(self.length_spin, 1, 1)
+
+        self.generate_btn = QtWidgets.QPushButton("生成密码并保存")
+        self.generate_btn.clicked.connect(self.generate_password)
+        gen_layout.addWidget(self.generate_btn, 2, 1)
+
+        gen_layout.addWidget(QtWidgets.QLabel("生成的密码:"), 3, 0)
+        pw_layout = QtWidgets.QHBoxLayout()
+        self.generated_pw = QtWidgets.QLineEdit()
+        self.generated_pw.setReadOnly(True)
+        pw_layout.addWidget(self.generated_pw)
+        self.copy_gen_btn = QtWidgets.QPushButton("复制")
+        self.copy_gen_btn.clicked.connect(lambda checked=False, w=self.generated_pw: self.copy_to_clipboard(w))
+        pw_layout.addWidget(self.copy_gen_btn)
+        gen_layout.addLayout(pw_layout, 3, 1)
+
+        tabs.addTab(gen_widget, "生成")
+
+        # 查询 Tab
+        qry_widget = QtWidgets.QWidget()
+        qry_layout = QtWidgets.QGridLayout(qry_widget)
+
+        qry_layout.addWidget(QtWidgets.QLabel("选择服务器:"), 0, 0)
+        self.server_combo = QtWidgets.QComboBox()
+        self.server_combo.setEditable(False)
+        qry_layout.addWidget(self.server_combo, 0, 1)
+
+        self.refresh_btn = QtWidgets.QPushButton("刷新列表")
+        self.refresh_btn.clicked.connect(lambda checked=False: self._load_servers(show_message=True))
+        qry_layout.addWidget(self.refresh_btn, 0, 2)
+
+        self.show_pw_btn = QtWidgets.QPushButton("显示最新密码")
+        self.show_pw_btn.clicked.connect(self.show_latest_password)
+        qry_layout.addWidget(self.show_pw_btn, 1, 1)
+
+        self.delete_btn = QtWidgets.QPushButton("删除服务器记录")
+        self.delete_btn.clicked.connect(self.delete_server)
+        qry_layout.addWidget(self.delete_btn, 1, 2)
+
+        qry_layout.addWidget(QtWidgets.QLabel("最新密码:"), 2, 0)
+        self.q_latest_pw = QtWidgets.QLineEdit()
+        self.q_latest_pw.setReadOnly(True)
+        qry_layout.addWidget(self.q_latest_pw, 2, 1)
+
+        self.copy_q_btn = QtWidgets.QPushButton("复制")
+        self.copy_q_btn.clicked.connect(lambda checked=False, w=self.q_latest_pw: self.copy_to_clipboard(w))
+        qry_layout.addWidget(self.copy_q_btn, 2, 2)
+
+        tabs.addTab(qry_widget, "查询")
+
+        self.setCentralWidget(tabs)
+
+    def generate_password(self):
+        server = self.server_input.text().strip()
+        if not server:
+            QtWidgets.QMessageBox.warning(self, "提示", "请输入服务器名称")
+            return
+
+        length = int(self.length_spin.value())
+        try:
+            pw = self.ps.generate_secure_password(length=length)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "错误", f"生成密码失败: {e}")
+            return
+
+        self.generated_pw.setText(pw)
+
+        try:
+            self.ps.record_password(server, pw)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "错误", f"写入数据库失败: {e}")
+            return
+
+        self._load_servers(select_server=server, show_message=False)
+        self.copy_to_clipboard(self.generated_pw, show_msg=False)
+        QtWidgets.QMessageBox.information(self, "完成", "密码已生成, 并保存到数据库")
+
+    def _load_servers(self, select_server: str = None, show_message: bool = False):
+        try:
+            servers = self.ps.get_servers()
+        except Exception:
+            servers = []
+
+        self.server_combo.blockSignals(True)
+        self.server_combo.clear()
+        self.server_combo.addItems(servers)
+        self.server_combo.blockSignals(False)
+
+        if select_server and select_server in servers:
+            idx = servers.index(select_server)
+            self.server_combo.setCurrentIndex(idx)
+
+        if show_message:
+            try:
+                self.statusBar().showMessage("刷新完成", 2000)
+            except Exception:
+                pass
+
+    def show_latest_password(self):
+        server = self.server_combo.currentText()
+        if not server:
+            QtWidgets.QMessageBox.warning(self, "提示", "请选择或刷新服务器列表")
+            return
+
+        try:
+            pw = self.ps.get_password(server)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "错误", f"读取数据库失败: {e}")
+            return
+
+        if not pw:
+            QtWidgets.QMessageBox.information(self, "提示", "未找到该服务器的密码记录")
+            self.q_latest_pw.setText("")
+            return
+
+        self.q_latest_pw.setText(pw)
+
+    def copy_to_clipboard(self, widget, show_msg: bool = True):
+        text = widget.text()
+        if not text:
+            return
+        QtWidgets.QApplication.clipboard().setText(text)
+
+        if show_msg:
+            try:
+                self.statusBar().showMessage("密码已复制到剪贴板", 1000)
+            except Exception:
+                pass
+
+    def delete_server(self):
+        server = self.server_combo.currentText()
+        if not server:
+            QtWidgets.QMessageBox.warning(self, "提示", "请选择或刷新服务器列表")
+            return
+
+        if PYQT_VERSION == 6:
+            yes_btn = QtWidgets.QMessageBox.StandardButton.Yes
+            no_btn = QtWidgets.QMessageBox.StandardButton.No
+            buttons = yes_btn | no_btn
+        else:
+            yes_btn = QtWidgets.QMessageBox.Yes
+            no_btn = QtWidgets.QMessageBox.No
+            buttons = yes_btn | no_btn
+
+        reply = QtWidgets.QMessageBox.question(
+            self,
+            "确认删除",
+            f"确定要删除服务器 '{server}' 的所有记录吗？此操作不可恢复。",
+            buttons,
+        )
+
+        if PYQT_VERSION == 6:
+            accepted = reply == QtWidgets.QMessageBox.StandardButton.Yes
+        else:
+            accepted = reply == QtWidgets.QMessageBox.Yes
+        if not accepted:
+            return
+
+        try:
+            deleted = self.ps.clear_server_records(server)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "错误", f"删除失败: {e}")
+            return
+
+        self._load_servers(show_message=True)
+        self.q_latest_pw.setText("")
+        self.statusBar().showMessage(f"已删除 {deleted} 条记录", 2000)
+
+
+def main():
+    app = QtWidgets.QApplication(sys.argv)
+    win = PasswordManagerUI()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()
