@@ -112,6 +112,18 @@ class psUtil():
                     servers.add(parts[0])
         return sorted(servers)
 
+    def server_exists(self, server_name: str) -> bool:
+        """判断数据库中是否已有该服务器的记录。"""
+        if not self.db_file_path.exists():
+            return False
+
+        with open(self.db_file_path, 'r', encoding='utf-8') as f:
+            for line in f:
+                parts = line.rstrip('\n').split(',', 2)
+                if len(parts) == 3 and parts[0] == server_name:
+                    return True
+        return False
+
     def clear_server_records(self, server_name: str):
         """删除指定服务器的所有记录。"""
         if not self.db_file_path.exists():

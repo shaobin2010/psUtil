@@ -24,6 +24,7 @@ uv run python -m pytest
 
 - `tests/test_version.py`：版本号格式、与 `pyproject.toml` 是否一致、构建标识的取值。
 - `tests/test_gui.py`：标题、状态栏、关于对话框里是否真的显示了版本号（无显示环境也能跑）。
+- `tests/test_add_password.py`：「添加密码」的数据层与界面流程，含重名确认与输入校验。
 
 > 为什么不是 `uv run pytest`：项目路径含中文时，uv 生成的 `.exe` 启动器会报
 > `Failed to canonicalize script path`。用 `python -m pytest` 绕过；打包同理用
@@ -38,6 +39,10 @@ uv run python -m pytest
 - 界面上：窗口标题与状态栏显示 `v0.1.0`，`帮助 → 关于` 里还能看到构建标识。
 
 **构建标识**回答“这份 exe 是哪次源码打出来的”：`0.1.0+g1a2b3c4`，工作区有未提交改动时带 `.dirty`。源码运行时直接读 git；打包后没有 `.git`，改读构建时写进包里的 `build_info.py`。
+
+## 添加密码
+
+「添加」Tab 用于录入已有的密码：输入服务器名和密码后，若该服务器名不存在则直接新增；若已存在会弹窗确认，确认后追加一条新记录，新密码成为最新密码，**旧记录仍保留**。服务器名和密码均不能包含逗号或换行。
 
 ## 打包 exe（PyInstaller 窗口模式，不带控制台）
 
