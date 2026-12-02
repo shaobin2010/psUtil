@@ -1,5 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 
+# 版本资源由 tools/gen_version_file.py 生成；缺失时置 None（不写文件属性），不阻断打包
+_version_file = os.path.join(SPECPATH, 'build', 'version_info.txt')
 
 a = Analysis(
     ['gui.py'],
@@ -33,6 +36,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['icons\\app_icon.ico'],
+    version=_version_file if os.path.exists(_version_file) else None,
 )
 coll = COLLECT(
     exe,
