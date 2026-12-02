@@ -12,13 +12,91 @@ except Exception:
         raise ImportError("需要安装 PyQt6 或 PyQt5 (pip install PyQt6 或 pip install PyQt5)")
 
 from psUtil import psUtil
+from version import __version__, get_build_id, get_version_string
+
+# PyQt6 把枚举挪进了 Qt.WindowType 之类的命名空间，PyQt5 还直接在 Qt 上挂着
+_Win = getattr(QtCore.Qt, "WindowType", QtCore.Qt)
+_Align = getattr(QtCore.Qt, "AlignmentFlag", QtCore.Qt)
+_TextFlag = getattr(QtCore.Qt, "TextInteractionFlag", QtCore.Qt)
+_ButtonBox = getattr(QtWidgets.QDialogButtonBox, "StandardButton", QtWidgets.QDialogButtonBox)
+
+
+class AboutDialog(QtWidgets.QDialog):
+    """关于对话框：版本、构建标识、运行环境、数据库路径。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("关于 psUtil")
+        self.setWindowFlag(_Win.WindowContextHelpButtonHint, False)
+        self.setFixedWidth(440)
+
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 12)
+        outer.setSpacing(12)
+
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(14)
+        self.icon_label = QtWidgets.QLabel()
+        icon = parent._load_app_icon() if hasattr(parent, "_load_app_icon") else None
+        if icon and not icon.isNull():
+            self.icon_label.setPixmap(icon.pixmap(56, 56))
+        head.addWidget(self.icon_label, 0, _Align.AlignTop)
+
+        title_col = QtWidgets.QVBoxLayout()
+        title_col.setSpacing(2)
+        name = QtWidgets.QLabel("psUtil 密码管理")
+        font = name.font()
+        font.setPointSize(font.pointSize() + 4)
+        font.setBold(True)
+        name.setFont(font)
+        title_col.addWidget(name)
+        self.version_label = QtWidgets.QLabel(f"版本 {__version__}")
+        self.version_label.setStyleSheet("color:#3c4043;")
+        title_col.addWidget(self.version_label)
+        head.addLayout(title_col, 1)
+        outer.addLayout(head)
+
+        line = QtWidgets.QFrame()
+        line.setFrameShape(QtWidgets.QFrame.Shape.HLine)
+        line.setStyleSheet("color:#e0e0e0;")
+        outer.addWidget(line)
+
+        form = QtWidgets.QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(8)
+        self.build_id_label = self._add_row(form, "构建标识:", get_build_id(), mono=True)
+        runtime = (
+            f"Python {sys.version_info.major}.{sys.version_info.minor}."
+            f"{sys.version_info.micro} · PyQt{PYQT_VERSION} {QtCore.PYQT_VERSION_STR}"
+        )
+        self._add_row(form, "运行环境:", runtime)
+        db_path = str(parent.ps.db_file_path) if hasattr(parent, "ps") else ""
+        self.db_path_label = self._add_row(form, "数据库:", db_path, mono=True)
+        outer.addLayout(form)
+
+        buttons = QtWidgets.QDialogButtonBox(_ButtonBox.Ok)
+        buttons.button(_ButtonBox.Ok).setText("关闭")
+        buttons.accepted.connect(self.accept)
+        outer.addWidget(buttons)
+
+        self.adjustSize()
+
+    @staticmethod
+    def _add_row(form, label: str, value: str, mono: bool = False) -> QtWidgets.QLabel:
+        widget = QtWidgets.QLabel(value)
+        widget.setTextInteractionFlags(_TextFlag.TextSelectableByMouse)
+        widget.setWordWrap(True)
+        if mono:
+            widget.setStyleSheet("font-family:Consolas,monospace; color:#202124;")
+        form.addRow(label, widget)
+        return widget
 
 
 class PasswordManagerUI(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("psUtil 密码管理")
-        self.resize(700, 150)
+        self.setWindowTitle(f"psUtil 密码管理 {get_version_string()}")
 
         icon = self._load_app_icon()
         if icon:
@@ -147,6 +225,25 @@ class PasswordManagerUI(QtWidgets.QMainWindow):
         tabs.addTab(qry_widget, "查询")
 
         self.setCentralWidget(tabs)
+        self._init_menu()
+        self._init_version_label()
+        # 菜单栏会占掉一块高度，不加回去会把默认 150 的内容压扁
+        self.resize(700, 150 + self.menuBar().sizeHint().height())
+
+    def _init_menu(self):
+        help_menu = self.menuBar().addMenu("帮助(&H)")
+        self.about_action = help_menu.addAction("关于 psUtil(&A)")
+        self.about_action.triggered.connect(self.show_about)
+
+    def _init_version_label(self):
+        """状态栏右侧常驻版本号；不会被 showMessage 的临时消息覆盖。"""
+        self.version_label = QtWidgets.QLabel(get_version_string())
+        self.version_label.setStyleSheet("color:#5f6368; padding:0 8px;")
+        self.version_label.setToolTip(f"版本 {__version__}\n构建 {get_build_id()}")
+        self.statusBar().addPermanentWidget(self.version_label)
+
+    def show_about(self):
+        AboutDialog(self).exec()
 
     def generate_password(self):
         server = self.server_input.text().strip()
