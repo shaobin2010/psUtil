@@ -19,6 +19,7 @@ _Win = getattr(QtCore.Qt, "WindowType", QtCore.Qt)
 _Align = getattr(QtCore.Qt, "AlignmentFlag", QtCore.Qt)
 _TextFlag = getattr(QtCore.Qt, "TextInteractionFlag", QtCore.Qt)
 _ButtonBox = getattr(QtWidgets.QDialogButtonBox, "StandardButton", QtWidgets.QDialogButtonBox)
+_Echo = getattr(QtWidgets.QLineEdit, "EchoMode", QtWidgets.QLineEdit)
 
 
 class AboutDialog(QtWidgets.QDialog):
@@ -224,6 +225,29 @@ class PasswordManagerUI(QtWidgets.QMainWindow):
 
         tabs.addTab(qry_widget, "查询")
 
+        # 添加 Tab：手工录入已有密码，不经过生成流程
+        add_widget = QtWidgets.QWidget()
+        add_layout = QtWidgets.QGridLayout(add_widget)
+
+        add_layout.addWidget(QtWidgets.QLabel("服务器名称:"), 0, 0)
+        self.add_server_input = QtWidgets.QLineEdit()
+        add_layout.addWidget(self.add_server_input, 0, 1)
+
+        add_layout.addWidget(QtWidgets.QLabel("密码:"), 1, 0)
+        self.add_pw_input = QtWidgets.QLineEdit()
+        self.add_pw_input.setEchoMode(_Echo.Password)
+        add_layout.addWidget(self.add_pw_input, 1, 1)
+
+        self.add_btn = QtWidgets.QPushButton("添加密码")
+        self.add_btn.clicked.connect(self.add_password)
+        add_layout.addWidget(self.add_btn, 2, 1)
+
+        hint = QtWidgets.QLabel("服务器名与密码不能包含逗号或换行")
+        hint.setStyleSheet("color:#5f6368;")
+        add_layout.addWidget(hint, 3, 0, 1, 2)
+
+        tabs.addTab(add_widget, "添加")
+
         self.setCentralWidget(tabs)
         self._init_menu()
         self._init_version_label()
@@ -269,6 +293,67 @@ class PasswordManagerUI(QtWidgets.QMainWindow):
         self._load_servers(select_server=server, show_message=False)
         self.copy_to_clipboard(self.generated_pw, show_msg=False)
         QtWidgets.QMessageBox.information(self, "完成", "密码已生成, 并保存到数据库")
+
+    def _confirm_yes_no(self, title: str, message: str) -> bool:
+        """Yes/No 确认框，兼容 PyQt5/6 的枚举位置。"""
+        if PYQT_VERSION == 6:
+            yes = QtWidgets.QMessageBox.StandardButton.Yes
+            no = QtWidgets.QMessageBox.StandardButton.No
+            accepted = QtWidgets.QMessageBox.StandardButton.Yes
+        else:
+            yes = QtWidgets.QMessageBox.Yes
+            no = QtWidgets.QMessageBox.No
+            accepted = QtWidgets.QMessageBox.Yes
+
+        reply = QtWidgets.QMessageBox.question(self, title, message, yes | no)
+        return reply == accepted
+
+    @staticmethod
+    def _has_forbidden_chars(text: str) -> bool:
+        """记录用逗号分隔、按行存储，这两种字符会破坏记录格式。"""
+        return any(ch in text for ch in (',', '\n', '\r'))
+
+    def add_password(self):
+        """手工添加一个服务器名与密码；服务器名已存在时先征求确认。"""
+        server = self.add_server_input.text().strip()
+        password = self.add_pw_input.text()
+
+        if not server:
+            QtWidgets.QMessageBox.warning(self, "提示", "请输入服务器名称")
+            return
+        if not password:
+            QtWidgets.QMessageBox.warning(self, "提示", "请输入密码")
+            return
+        if self._has_forbidden_chars(server):
+            QtWidgets.QMessageBox.warning(self, "提示", "服务器名称不能包含逗号或换行")
+            return
+        if self._has_forbidden_chars(password):
+            QtWidgets.QMessageBox.warning(self, "提示", "密码不能包含逗号或换行")
+            return
+
+        try:
+            exists = self.ps.server_exists(server)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "错误", f"读取数据库失败: {e}")
+            return
+
+        if exists and not self._confirm_yes_no(
+            "确认替换密码",
+            f"服务器 '{server}' 已存在。是否用新密码替换当前密码？\n"
+            "新密码会成为最新密码，旧记录仍会保留。",
+        ):
+            self.statusBar().showMessage("已取消，未添加", 2000)
+            return
+
+        try:
+            self.ps.record_password(server, password)
+        except Exception as e:
+            QtWidgets.QMessageBox.critical(self, "错误", f"写入数据库失败: {e}")
+            return
+
+        self.add_pw_input.clear()
+        self._load_servers(select_server=server, show_message=False)
+        self.statusBar().showMessage(f"已为服务器 '{server}' 添加密码", 2000)
 
     def _load_servers(self, select_server: str = None, show_message: bool = False):
         try:
@@ -328,27 +413,10 @@ class PasswordManagerUI(QtWidgets.QMainWindow):
             QtWidgets.QMessageBox.warning(self, "提示", "请选择或刷新服务器列表")
             return
 
-        if PYQT_VERSION == 6:
-            yes_btn = QtWidgets.QMessageBox.StandardButton.Yes
-            no_btn = QtWidgets.QMessageBox.StandardButton.No
-            buttons = yes_btn | no_btn
-        else:
-            yes_btn = QtWidgets.QMessageBox.Yes
-            no_btn = QtWidgets.QMessageBox.No
-            buttons = yes_btn | no_btn
-
-        reply = QtWidgets.QMessageBox.question(
-            self,
+        if not self._confirm_yes_no(
             "确认删除",
             f"确定要删除服务器 '{server}' 的所有记录吗？此操作不可恢复。",
-            buttons,
-        )
-
-        if PYQT_VERSION == 6:
-            accepted = reply == QtWidgets.QMessageBox.StandardButton.Yes
-        else:
-            accepted = reply == QtWidgets.QMessageBox.Yes
-        if not accepted:
+        ):
             return
 
         try:
