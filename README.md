@@ -44,6 +44,22 @@ uv run python -m pytest
 
 「添加」Tab 用于录入已有的密码：输入服务器名和密码后，若该服务器名不存在则直接新增；若已存在会弹窗确认，确认后追加一条新记录，新密码成为最新密码，**旧记录仍保留**。服务器名和密码均不能包含逗号或换行。
 
+## 发布脚本
+
+`tools/release.ps1` 串起一次发布，默认不创建 GitHub Release：
+
+```powershell
+pwsh ./tools/release.ps1              # patch + 1：0.1.0 -> 0.1.1
+pwsh ./tools/release.ps1 0.2.0        # 显式版本号
+pwsh ./tools/release.ps1 -Release     # 打包后创建并发布 GitHub Release
+pwsh ./tools/release.ps1 -Draft       # 同上，但先建草稿
+pwsh ./tools/release.ps1 -DryRun      # 只打印将执行的步骤
+```
+
+流程：前置检查（工作区干净 / 当前分支 `master` / tag 不存在）→ 改 `version.py` 与 `pyproject.toml`（由 `tools/release_version.py` 计算并改写）→ `uv run python -m pytest` → `git commit -am "chore: 发布 vX.Y.Z"` → 打轻量标签 `X.Y.Z` → `git push origin master X.Y.Z` → 调 `build-exe.ps1` 重新打包 → 可选 GitHub Release（标题 `vX.Y.Z`，自动生成 notes，附 `dist\psutil-gui\psutil-gui.exe`）。
+
+用轻量标签并显式推送，而不是 `--follow-tags`：现有 `0.1.0` 是轻量标签，`--follow-tags` 只推附注标签，不会把 tag 推上去。任一步失败脚本即停，已改的版本号文件不回滚，方便排查。
+
 ## 打包 exe（PyInstaller 窗口模式，不带控制台）
 
 ```powershell

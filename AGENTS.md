@@ -18,6 +18,8 @@ AI 打包固定两步：
 
 完成标准：`dist/psutil-gui/psutil-gui.exe` 的文件属性里，FileVersion 是当前版本号，Comments 含当前提交号。
 
+AI 代为执行 `pwsh ./tools/release.ps1` 时同样适用：脚本内部会调用 `build-exe.ps1`，先按上面两步清理旧产物再跑，避免内层删除触发看不清目标的授权弹窗。
+
 ## 其它约定
 
 运行命令、版本号与仓库卫生见 README.md。
