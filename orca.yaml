@@ -1,0 +1,15 @@
+# psUtil 的 Orca 项目默认配置（团队共享，提交进仓库）
+scripts:
+  setup: |
+    uv sync --frozen
+
+setupAgentStartupPolicy: wait-for-setup
+
+# 从 GitHub/GitLab issue 建工作区时，填入 agent 输入框的开场提示
+issueCommand: |
+  完成 {{artifact_url}}
+
+defaultTabs:
+  - title: Agent              # 第一个 tab 留给 agent，不放命令
+  - title: Git status
+    command: git status --short
