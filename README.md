@@ -5,9 +5,15 @@ psUtil — 简单密码生成与存储工具
 ## 安装依赖
 
 ```powershell
-uv venv --python C:\Python\Python312-64\python.exe
+# 分步安装
+#uv venv --python C:\Python\Python312-64\python.exe
+uv venv --python 3.12
 uv add PyQt6
 uv add pytest
+
+# 统一安装
+uv venv
+uv sync --frozen
 ```
 
 ## 启动 GUI
